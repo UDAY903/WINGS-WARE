@@ -1,0 +1,60 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    
+    // --- Contacts ---
+    match /contacts/{contactId} {
+      allow create: if isValidId(contactId) 
+        && isValidContact(incoming())
+        && incoming().status == 'unread';
+      
+      // Only admins should read contacts (simplified for this demo)
+      allow read: if false; 
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['name', 'email', 'message', 'status', 'createdAt'])
+        && data.keys().size() == 5
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 200
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 5000
+        && data.status in ['unread', 'read', 'resolved']
+        && data.createdAt == request.time;
+    }
+
+    // --- Orders ---
+    match /orders/{orderId} {
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && (incoming().userId == null || incoming().userId == request.auth.uid);
+      
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow update: if false; // No client updates allowed for now
+    }
+
+    function isValidOrder(data) {
+      let requiredFields = ['items', 'subtotal', 'shipping', 'total', 'status', 'createdAt', 'userId', 'email'];
+      let optionalFields = ['razorpayPaymentId', 'razorpayOrderId', 'razorpaySignature', 'paymentDetails'];
+      
+      return data.keys().hasAll(requiredFields)
+        && data.keys().size() >= 8 && data.keys().size() <= 12
+        && data.items is list && data.items.size() > 0
+        && data.subtotal is number && data.subtotal >= 0
+        && data.shipping is number && data.shipping >= 0
+        && data.total is number && data.total == data.subtotal + data.shipping
+        && data.status in ['pending', 'paid', 'confirmed', 'shipped', 'delivered']
+        && data.createdAt == request.time;
+    }
+  }
+}
